@@ -26,6 +26,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/bitops.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "hw/irq.h"
@@ -223,10 +224,7 @@ static bool disp_alpha_on(void)
     static int on = -1;
     if (on < 0) {
         const char *e = getenv("DISP_ALPHA");
-        on = (e && *e && *e != '0') ? 1 : 0;
-        if (on) {
-            fprintf(stderr, "DISP_ALPHA: capas compuestas de delante a atras con alfa\n");
-        }
+        on = !e || (*e && *e != '0');
     }
     return on == 1;
 }
@@ -234,6 +232,80 @@ static bool disp_alpha_on(void)
 static inline uint16_t disp_rgb565(unsigned r, unsigned g, unsigned b)
 {
     return ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
+}
+
+/*
+ * The main menu switches to the video window for its preview backdrop.
+ * In the unscaled planar mode, +0x2c packs the chroma and luma strides.
+ * Captured 2.0.4 surfaces match limited-range YCbCr with Y, Cb and Cr at
+ * +0x38, +0x3c and +0x44. The RGB menu layer sits above this window.
+ */
+static bool disp_draw_video(IPodClassicDispState *s, uint16_t *fb,
+                            unsigned width, unsigned height)
+{
+    uint32_t origin = s->reg[S5L8702_DISP_DST_ORIGIN / 4];
+    uint32_t limit = s->reg[S5L8702_DISP_DST_LIMIT / 4];
+    uint32_t strides = s->reg[S5L8702_DISP_VIDEO_STRIDES / 4];
+    unsigned x0 = origin >> 16, y0 = origin & 0xffff;
+    unsigned x1 = MIN(limit >> 16, width);
+    unsigned y1 = MIN(limit & 0xffff, height);
+    unsigned y_stride = strides & 0xffff, uv_stride = strides >> 16;
+    hwaddr y_addr = s->reg[S5L8702_DISP_SRC_PLANE0 / 4];
+    hwaddr cb_addr = s->reg[S5L8702_DISP_SRC_PLANE1 / 4];
+    hwaddr cr_addr = s->reg[S5L8702_DISP_SRC_PLANE3 / 4];
+    uint8_t luma[320], cb[160], cr[160];
+    unsigned w, chroma_width;
+
+    if (!(s->reg[S5L8702_DISP_CONTROL / 4] & S5L8702_DISP_VIDEO_ENABLE) ||
+        s->reg[S5L8702_DISP_VIDEO_MODE / 4] != S5L8702_DISP_VIDEO_YUV420 ||
+        s->reg[S5L8702_DISP_DST_SIZE / 4] != S5L8702_DISP_SCALE_IDENTITY ||
+        s->reg[S5L8702_DISP_DST_OFF / 4] != 0 ||
+        !y_addr || !cb_addr || !cr_addr || x0 >= x1 || y0 >= y1) {
+        return false;
+    }
+
+    w = x1 - x0;
+    chroma_width = DIV_ROUND_UP(w, 2);
+    if (w > sizeof(luma) || w > y_stride || chroma_width > uv_stride) {
+        return false;
+    }
+
+    for (unsigned row = 0; row < y1 - y0; row++) {
+        uint16_t *dst = fb + (row + y0) * width + x0;
+
+        if (address_space_read(&address_space_memory, y_addr,
+                               MEMTXATTRS_UNSPECIFIED, luma, w) != MEMTX_OK) {
+            goto read_failed;
+        }
+        y_addr += y_stride;
+        if (!(row & 1)) {
+            if (address_space_read(&address_space_memory, cb_addr,
+                                   MEMTXATTRS_UNSPECIFIED, cb,
+                                   chroma_width) != MEMTX_OK ||
+                address_space_read(&address_space_memory, cr_addr,
+                                   MEMTXATTRS_UNSPECIFIED, cr,
+                                   chroma_width) != MEMTX_OK) {
+                goto read_failed;
+            }
+            cb_addr += uv_stride;
+            cr_addr += uv_stride;
+        }
+        for (unsigned x = 0; x < w; x++) {
+            int y = 298 * MAX(0, luma[x] - 16);
+            int u = cb[x / 2] - 128;
+            int v = cr[x / 2] - 128;
+
+            dst[x] = disp_rgb565(CLAMP((y + 409 * v + 128) >> 8, 0, 255),
+                                 CLAMP((y - 100 * u - 208 * v + 128) >> 8,
+                                       0, 255),
+                                 CLAMP((y + 516 * u + 128) >> 8, 0, 255));
+        }
+    }
+    return true;
+
+read_failed:
+    memset(fb, 0, width * height * sizeof(*fb));
+    return false;
 }
 
 /*
@@ -259,7 +331,7 @@ static inline uint16_t disp_rgb565(unsigned r, unsigned g, unsigned b)
  * two lines below and nothing else changes.
  */
 static bool disp_draw_layer(IPodClassicDispState *s, int k, uint16_t *fb,
-                            unsigned width, unsigned height)
+                            unsigned width, unsigned height, bool alpha)
 {
     hwaddr base = S5L8702_DISP_SLOT_BASE + k * S5L8702_DISP_SLOT_STEP;
     uint32_t stride = s->reg[(base + S5L8702_DISP_SLOT_STRIDE) >> 2];
@@ -341,13 +413,13 @@ static bool disp_draw_layer(IPodClassicDispState *s, int k, uint16_t *fb,
             for (int i = 0; i < w; i++) {
                 const uint8_t *p = s->rowbuf + i * 4;
                 /*
-                 * ALPHA (DISP_ALPHA=1). The 32-bit layer really does carry one:
+                 * The 32-bit layer carries per-pixel alpha:
                  * dumped while Now Playing is up, its alpha byte takes 243
                  * distinct values across the surface, which no "ignore it"
                  * reading survives. Straight source-over onto what is already
                  * in the framebuffer.
                  */
-                if (disp_alpha_on()) {
+                if (alpha) {
                     unsigned a = p[3];
                     if (a == 0) {
                         continue;
@@ -373,10 +445,28 @@ static bool disp_draw_layer(IPodClassicDispState *s, int k, uint16_t *fb,
     return true;
 }
 
+static bool disp_foreground_layer(IPodClassicDispState *s, int slot)
+{
+    hwaddr config = S5L8702_DISP_LAYER0 + slot * S5L8702_DISP_LAYER_STEP;
+
+    /*
+     * In 2.0.4 the menu uses mode 9 on slot 0. While a game runs the
+     * firmware switches slot 0 to mode 5 and puts the game in mode 9 on
+     * slot 1. Draw mode 9 above mode 5 in either layout.
+     */
+    return slot < S5L8702_DISP_NLAYER_GATED &&
+           extract32(s->reg[config / 4], 28, 4) == 9;
+}
+
 bool ipod_classic_disp_compose(IPodClassicDispState *s, uint16_t *fb,
                                unsigned width, unsigned height)
 {
-    bool drew = false;
+    bool alpha = disp_alpha_on();
+    bool drew;
+
+    /* Start with a fresh canvas. Scanout is not itself a source layer. */
+    memset(fb, 0, width * height * sizeof(*fb));
+    drew = disp_draw_video(s, fb, width, height);
 
     /*
      * Slot order is Z order, lowest index at the back. INFERRED, but a
@@ -405,7 +495,7 @@ bool ipod_classic_disp_compose(IPodClassicDispState *s, uint16_t *fb,
      * transition's surface on the panel for ever. See the header.
      */
     /*
-     * Z ORDER, and DISP_ALPHA=1 turns it over.
+     * Z ORDER, with DISP_ALPHA=0 available for legacy comparisons.
      *
      * The order below (slot 0 at the back) was inferred from the language
      * screen's wipe, on the assumption that every layer is opaque. MEASURED,
@@ -416,18 +506,22 @@ bool ipod_classic_disp_compose(IPodClassicDispState *s, uint16_t *fb,
      * the player out completely, which is exactly the blank right-hand side
      * that made the screen look half-drawn.
      *
-     * Front-to-back with source-over alpha explains BOTH: the player UI sits on
-     * top of the art, and the language wipe still works because the incoming
-     * pane is transparent where the outgoing one must show through.
+     * Draw foreground windows last. Within each group the lower-numbered
+     * windows are on top. Per-pixel alpha lets the outgoing pane show
+     * through during the language wipe.
      */
-    if (disp_alpha_on()) {
-        for (int k = S5L8702_DISP_NSLOTS - 1; k >= 0; k--) {
-            drew |= disp_draw_layer(s, k, fb, width, height);
+    if (alpha) {
+        for (int foreground = 0; foreground <= 1; foreground++) {
+            for (int k = S5L8702_DISP_NSLOTS - 1; k >= 0; k--) {
+                if (disp_foreground_layer(s, k) == foreground) {
+                    drew |= disp_draw_layer(s, k, fb, width, height, alpha);
+                }
+            }
         }
         return drew;
     }
     for (int k = 0; k < S5L8702_DISP_NSLOTS; k++) {
-        drew |= disp_draw_layer(s, k, fb, width, height);
+        drew |= disp_draw_layer(s, k, fb, width, height, alpha);
     }
     return drew;
 }

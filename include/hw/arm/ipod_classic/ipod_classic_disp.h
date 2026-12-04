@@ -47,6 +47,8 @@
  *  +0x00c  (M) 0x000f0f0f from a literal at 0x08127460. UNDETERMINED.
  *  +0x020  (M) written 1 next to +0x004. UNDETERMINED.
  *  +0x024  (M) 0x00ffffff. UNDETERMINED.
+ *  +0x028  (M) 0x100 for the planar YUV420 menu backdrop in 2.0.4.
+ *  +0x02c  (M) (chroma stride << 16) | luma stride in that mode.
  *  +0x030  (V) destination rectangle origin, (y | x << 16)
  *  +0x034  (V) destination rectangle limit, ((y+h) | (x+w) << 16)
  *          Both from 0x08127964, the blit entry point.
@@ -54,7 +56,7 @@
  *  +0x03c  (V) SOURCE ADDRESS, plane 1    |  written together by 0x081276dc
  *  +0x040  (V) SOURCE ADDRESS, plane 2    |  case 5, the planar-YUV path, for
  *  +0x044  (V) SOURCE ADDRESS, plane 3   /   pixel formats 8, 9 and 10.
- *  +0x04c  (V) (dstW | dstH << 16) from 0x08127d8c
+ *  +0x04c  (M) 0x10001000 while the YUV menu backdrop is unscaled.
  *  +0x050  (V) (x | y << 16) centring offset, 0x08127e30
  *  +0x054  (V) (w | h << 16) clipped size, 0x08127e20
  *  +0x060  (V) SOURCE ADDRESS, slot 0  \
@@ -119,12 +121,8 @@
  * note below, and ipod_classic_disp.c for the composition itself.
  *
  * WHAT IT DOES NOT DO: the gamma tables, the four colour-matrix coefficient
- * tables, the scaler (+0x04c/+0x50/+0x54), the destination rectangle
- * (+0x030/+0x034) and the rotate bit in +0x3ac are all stored and read back but
- * none of them affects the picture. Every one of them is the identity in every
- * boot measured so far -- the gamma tables are literally tbl[i] = i * 4 -- so
- * honouring them would change nothing today and could only be tested against a
- * guest that stops using the identity.
+ * tables, general scaling and rotation are stored for readback. The unscaled
+ * planar video window uses the destination rectangle at +0x030/+0x034.
  *
  * A boot with no disk never writes a source address into any slot at all
  * (MEASURED: zero writes to +0x038..+0x0c0 in a 40-second diskless boot,
@@ -199,10 +197,16 @@ OBJECT_DECLARE_SIMPLE_TYPE(IPodClassicDispState, IPOD_CLASSIC_DISP)
 #define S5L8702_DISP_UNK04      0x004
 #define S5L8702_DISP_CONTROL    0x008
 #define S5L8702_DISP_UNK0C      0x00c
+#define S5L8702_DISP_VIDEO_MODE 0x028
+#define S5L8702_DISP_VIDEO_STRIDES 0x02c
 #define S5L8702_DISP_DST_ORIGIN 0x030
 #define S5L8702_DISP_DST_LIMIT  0x034
 #define S5L8702_DISP_SRC_PLANE0 0x038
+#define S5L8702_DISP_SRC_PLANE1 0x03c
 #define S5L8702_DISP_SRC_PLANE3 0x044
+#define S5L8702_DISP_VIDEO_ENABLE (1u << 7)
+#define S5L8702_DISP_VIDEO_YUV420 0x100
+#define S5L8702_DISP_SCALE_IDENTITY 0x10001000
 #define S5L8702_DISP_DST_SIZE   0x04c
 #define S5L8702_DISP_DST_OFF    0x050
 #define S5L8702_DISP_DST_CLIP   0x054
@@ -279,9 +283,8 @@ struct IPodClassicDispState {
 
 /*
  * Composite whatever the layer descriptors currently point at into a 320x240
- * RGB565 image, which is what the panel behind the LCD port holds. Returns
- * true if anything was drawn. Called by the LCD device, because on this SoC the
- * panel's image memory is what the user finally sees -- see ipod_classic_lcd.c.
+ * RGB565 scratch image, clearing it before composition. Returns true when
+ * the LCD device can present the result.
  */
 bool ipod_classic_disp_compose(IPodClassicDispState *s, uint16_t *fb,
                                unsigned width, unsigned height);

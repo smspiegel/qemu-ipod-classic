@@ -578,9 +578,10 @@ static void ipod_classic_lcd_gfx_update(void *opaque)
      * retailOS pushes zero pixels through the port, and lcdtest.S programs no
      * layers.
      */
-    if (s->disp && ipod_classic_disp_compose(s->disp, s->fb,
+    if (s->disp && ipod_classic_disp_compose(s->disp, s->scanout,
                                              S5L8702_PANEL_WIDTH,
                                              S5L8702_PANEL_HEIGHT)) {
+        memcpy(s->fb, s->scanout, sizeof(s->fb));
         s->composed_frames++;
         lcd_composed_frames++;
         s->dirty = true;

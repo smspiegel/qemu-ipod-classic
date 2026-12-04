@@ -279,19 +279,19 @@ The tests used snapshot mode with audio output disabled.
 ### Menu transitions
 
 Use **Q** and **E** to move between Music, Videos, Photos, and Podcasts on the
-main menu. In headless QMP captures, the right-hand preview started updating
-about half a second after the selection highlight in both compositor modes.
+main menu. Some previews use the S5L8702's planar YUV window as a backdrop
+under the transparent RGB menu. The old compositor skipped that window and
+reused the previous frame, so depending on the selected item it could flash
+black or leave the previous icon and label visible.
 
-- The default compositor uses its legacy layer order and treats transparent
-  pixels as opaque. The preview flashed black during transitions from Music
-  to Videos and Photos to Podcasts.
-- Prefixing the QEMU invocation with `DISP_ALPHA=1` enabled alpha compositing
-  and removed the black flash in those tests. The outgoing and incoming
-  previews could still overlap briefly.
-- Repeated captures after pausing the guest during the transition still
-  changed the preview pixels with alpha enabled. The display model blends
-  onto the previous framebuffer at each refresh, which can preserve
-  pixels from an earlier frame.
+The compositor now draws the unscaled YUV420 window and alpha-blends the
+RGB layers over a fresh frame. Alpha compositing is enabled by default.
+The RGB layer configuration selects which window is in front. The firmware
+uses slot 0 for the menu and switches the foreground to slot 1 for games.
+Headless 2.0.4 tests scrolled through all seven main-menu items in both
+directions and repeatedly captured each transition with the guest paused.
+The paused frames were pixel-identical. The right-hand preview still began
+updating about half a second after the selection highlight.
 
 ## Firmware 2.0.5 and RepriseOS
 

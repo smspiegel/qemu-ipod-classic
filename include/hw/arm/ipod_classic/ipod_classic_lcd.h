@@ -152,6 +152,8 @@ struct IPodClassicLCDState {
 
     /* Panel state. */
     uint16_t fb[S5L8702_PANEL_WIDTH * S5L8702_PANEL_HEIGHT];
+    /* Temporary composition target. Only completed frames reach fb. */
+    uint16_t scanout[S5L8702_PANEL_WIDTH * S5L8702_PANEL_HEIGHT];
     uint16_t win_x0, win_x1, win_y0, win_y1;
     uint16_t cur_x, cur_y;
     uint8_t phase;              /* S5L8702PanelPhase */

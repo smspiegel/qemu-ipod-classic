@@ -1,5 +1,5 @@
 #!/bin/sh
-# Boot RepriseOS (Apple firmware 2.0.5) on the iPod-Classic machine, macOS or Linux.
+# Boot RepriseOS on the iPod-Classic machine, macOS or Linux.
 #
 #   tools/ipod_classic/run7g.sh [extra qemu args]
 #
@@ -11,6 +11,8 @@
 #
 # DISK=<image> picks another disk, e.g. one with music from mkmusic.sh.
 # AUDIO_BACKEND=<qemu audio driver> overrides coreaudio (macOS) / pa (Linux).
+# REPRISE_FIRMWARE_VERSION=2.0.4 selects the legacy build, with its split
+# assets in assets/reprise-2.0.4 and a matching music-language.img.
 #
 # The payload goes to 0x08b3c000 (CFW_PAYLOAD_BASE in osos-lab for 2.0.5): on the
 # device the companion loader copies it there before entering the OS.
@@ -19,8 +21,22 @@
 #
 # Keys: q/e wheel, Enter SELECT, w MENU, a/d prev/next, s PLAY.
 cd "$(dirname "$0")/../.." || exit 1
-A=assets/classic7g
-DISK=${DISK:-assets/disk/E-2.0.5.img}
+case ${REPRISE_FIRMWARE_VERSION:-2.0.5} in
+    2.0.4)
+        A=assets/reprise-2.0.4
+        payload_addr=0x08b33000
+        DISK=${DISK:-$A/music-language.img}
+        ;;
+    2.0.5)
+        A=assets/classic7g
+        payload_addr=0x08b3c000
+        DISK=${DISK:-assets/disk/E-2.0.5.img}
+        ;;
+    *)
+        printf '%s\n' 'REPRISE_FIRMWARE_VERSION must be 2.0.4 or 2.0.5.' >&2
+        exit 2
+        ;;
+esac
 
 # The music player. Harmless on a disk with no music.
 #
@@ -60,8 +76,8 @@ case $(uname) in Darwin) audio=coreaudio;; *) audio=pa;; esac
 
 exec ./build/qemu-system-arm \
     -M "iPod-Classic,sysinfo=$A/sysinfo.bin" \
-    -kernel $A/reprise-body.bin \
-    -device loader,file=$A/reprise-payload.bin,addr=0x08b3c000,force-raw=on \
+    -kernel "$A/reprise-body.bin" \
+    -device "loader,file=$A/reprise-payload.bin,addr=$payload_addr,force-raw=on" \
     -drive if=ide,format=raw,file="$DISK" -snapshot \
     -audio ${AUDIO_BACKEND:-$audio} \
     -serial null -display ${DISPLAY_BACKEND:-sdl} "$@"

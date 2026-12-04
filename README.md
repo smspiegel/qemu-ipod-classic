@@ -293,6 +293,24 @@ directions and repeatedly captured each transition with the guest paused.
 The paused frames were pixel-identical. The right-hand preview still began
 updating about half a second after the selection highlight.
 
+### Legacy RepriseOS on 2.0.4
+
+RepriseOS revision `90fec6f` has a native `classic7g-2.0.4` build target.
+Its `tools/build.py osos` assembles `osos-cfw.bin` from the verified 2.0.4
+IMG1. For QEMU, the raw body is the range from `0x800` to `0xa1bdf0`
+(end exclusive). The appended 1 MiB payload loads at `0x08b33000`.
+Place the split files at `assets/reprise-2.0.4/reprise-body.bin` and
+`assets/reprise-2.0.4/reprise-payload.bin`, along with the matching
+`sysinfo.bin` and `music-language.img`. The disk uses the 2.0.4 firmware
+partition and a library prepared for that SysInfo block.
+
+```sh
+REPRISE_FIRMWARE_VERSION=2.0.4 tools/ipod_classic/run7g.sh
+```
+
+The Music menu's **Album Artists** entry confirms that the legacy RepriseOS
+payload is active. This build predates the current RVX SDK.
+
 ## Firmware 2.0.5 and RepriseOS
 
 Apple's last Classic firmware, 2.0.5 (the 6.5G and 7G's, and what

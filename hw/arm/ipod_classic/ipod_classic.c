@@ -27,6 +27,7 @@
 #include "hw/arm/exynos4210.h"
 #include "hw/dma/pl080.h"
 #include "hw/arm/ipod_classic/ipod_classic.h"
+#include "hw/arm/ipod_classic/ipod_classic_aes.h"
 #include "hw/arm/ipod_classic/ipod_classic_cs42l55.h"
 #include "hw/arm/ipod_classic/ipod_classic_hle_audio.h"
 #include "hw/arm/ipod_classic/ipod_classic_hle_np.h"
@@ -433,7 +434,6 @@ ipod_classic_unimplemented[] = {
     { "s5l8702.usb-fc",   USB_FC_MEM_BASE,   0x100000 },
     { "s5l8702.ata-unk",  ATA_UNK_MEM_BASE,  0x100000 },
     { "s5l8702.sdci",     SDCI_MEM_BASE,     0x100000 },
-    { "s5l8702.aes",      AES_MEM_BASE,      0x100000 },
     { "s5l8702.adm-sfr",  ADM_SFR_MEM_BASE,  0x100000 },
     { "s5l8702.lcd-win",  LCD_WIN_MEM_BASE,  0x100000 },
     { "s5l8702.fmc",      FMC_MEM_BASE,      0x100000 },
@@ -950,6 +950,10 @@ static void ipod_classic_machine_init(MachineState *machine)
      * player drawn over the framebuffer, driven by the data-path audio. No-op
      * unless HLE_NP_OVERLAY is set. */
     ipod_classic_np_overlay_init();
+
+    dev = qdev_new(TYPE_IPOD_CLASSIC_AES);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+    sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, AES_MEM_BASE);
 
     /* Serial console. */
     exynos4210_uart_create(UART0_MEM_BASE, 256, 0, serial_hd(0),

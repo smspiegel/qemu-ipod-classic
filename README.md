@@ -1,8 +1,13 @@
 # Two clickwheel iPods in QEMU, booting Apple's real firmware
 
-This fork of [QEMU-iOS](https://github.com/devos50/qemu-ios) adds **two machines**
-that emulate clickwheel iPods and **boot real software dumped from the physical
-devices**, with no boot ROM and without patching a single firmware instruction.
+This iPodOSMods fork of [mica-angeli/qemu-ipod-classic](https://github.com/mica-angeli/qemu-ipod-classic)
+tracks [stock iPod Classic 2.0.4 compatibility](#stock-ipod-classic-204) for
+firmware development and testing on macOS. It records the emulator changes
+needed for the bundled games and the display behavior observed in menu transitions.
+
+The upstream project builds on [QEMU-iOS](https://github.com/devos50/qemu-ios)
+and adds **two machines** that emulate clickwheel iPods and boot firmware from
+physical devices.
 
 | Machine | SoC | What it boots |
 |---|---|---|
@@ -242,6 +247,51 @@ is its `addr` in the firmware directory.
 | `SM1TRACE=1`, `PMUTRACE=1`, `I2SCOUNT=1`, `DMATRACE=1` | the audio path, the PMU, the I2S and the DMA controllers |
 
 ---
+
+## Stock iPod Classic 2.0.4
+
+### Bundled games
+
+The Classic machine models the S5L8702 AES-CBC engine for guest-supplied keys.
+The ARM decoder also handles the ignored operand fields used by the games on
+the ARM926EJ-S. Both changes build on
+[QEMU-Wasm PR #25](https://github.com/brianzhouzc/qemu-wasm/pull/25). Build
+`qemu-system-arm` from this fork to include the native changes.
+
+The public decrypted 2.0.4 IMG1 has an incorrect final block that covers
+the `Users` game-interface terminator and its padding.
+`prepare_stock_204.py` recognizes the affected dump by SHA-256 and restores
+the block. It verifies the complete image against the
+[RepriseOS 2.0.4 profile](https://github.com/RepriseOS/repriseos/blob/1dfcf321b12ce145ca45c8b38d13380a1dd2bd93/ghidra/profiles/classic7g-2.0.4.json)
+before writing the raw firmware body for QEMU.
+
+```sh
+python3 tools/ipod_classic/prepare_stock_204.py osos.fw.decrypted stock-204-body.bin
+```
+
+Use the prepared body for `-kernel`, a compatible 7G SysInfo block for
+`-M iPod-Classic,sysinfo=...`, and a virtual disk containing
+`Firmware-35.9.0.4` from the matching 2.0.4 IPSW. Open **Extras → Games**.
+On native Apple Silicon, QMP-driven tests submitted an answer in iPod Quiz,
+drew cards and resumed Klondike, and steered the paddle and resumed Vortex.
+The tests used snapshot mode with audio output disabled.
+
+### Menu transitions
+
+Use **Q** and **E** to move between Music, Videos, Photos, and Podcasts on the
+main menu. In headless QMP captures, the right-hand preview started updating
+about half a second after the selection highlight in both compositor modes.
+
+- The default compositor uses its legacy layer order and treats transparent
+  pixels as opaque. The preview flashed black during transitions from Music
+  to Videos and Photos to Podcasts.
+- Prefixing the QEMU invocation with `DISP_ALPHA=1` enabled alpha compositing
+  and removed the black flash in those tests. The outgoing and incoming
+  previews could still overlap briefly.
+- Repeated captures after pausing the guest during the transition still
+  changed the preview pixels with alpha enabled. The display model blends
+  onto the previous framebuffer at each refresh, which can preserve
+  pixels from an earlier frame.
 
 ## Firmware 2.0.5 and RepriseOS
 

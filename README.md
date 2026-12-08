@@ -373,6 +373,11 @@ python3 tools/ipod_classic/mkdisk6g4k.py assets/disk/E-2.0.5.img \
 DISK=assets/disk/music-2.0.5.img tools/ipod_classic/run7g.sh
 ```
 
+For RepriseOS v0.5.1 extensions, the guest also needs the complete assembled
+`reprise.bin` at `/Reprise/Firmware/reprise.bin` on the FAT data partition. The
+extension runtime reads its code from that file at boot. Copy the `.rvx` package
+into `/Reprise/Extensions/` on the same partition before starting QEMU.
+
 `run7g.sh` documents the environment it sets. The one you are likely to touch is
 `AUDIOGAIN`: the iPod's factory volume is −32 dB at the headphone amplifier, which is
 right for earbuds and very quiet for a desk, so the launcher adds 20 dB of make-up gain.
